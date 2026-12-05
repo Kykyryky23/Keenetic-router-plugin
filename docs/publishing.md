@@ -7,6 +7,9 @@ Package: `keenetic-router-plugin`. MCP identity: `io.github.Kykyryky23/keenetic-
 ## Local release checks
 
 Run `npm ci`, `npm test`, `npm run build`, `npm run check:package`.
+The release tests exercise both version analysis and release-note rendering with the configured
+preset. Keep `conventional-changelog-conventionalcommits` at the compatible pinned version:
+release-notes-generator 14 uses writer 8, whereas preset 10 requires writer 9.
 Versions are assigned by the existing semantic-release workflow. `scripts/sync-version.mjs`
 synchronizes plugin and registry metadata with `package.json`. Do not bump versions by hand.
 Retain the Noncommercial license unless the owner explicitly decides otherwise.
