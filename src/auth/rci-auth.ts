@@ -1,6 +1,9 @@
 import {createHash} from "node:crypto";
 import {RouterTransportError} from "../transport/types.js";
 
+/** Only explicit credential/access refusals are sticky, never transient/protocol failures. */
+class AuthenticationRejectedError extends RouterTransportError {}
+
 export class RciAuth {
     /**
      * Именованный jar, а не одна строка: если роутер когда-нибудь выставит больше одного cookie
@@ -9,13 +12,14 @@ export class RciAuth {
      */
     private readonly cookieJar = new Map<string, string>();
     private authenticated = false;
+    private generation = 0;
     private rejection: RouterTransportError | undefined;
 
     /**
      * Single-flight guard для login_(): два параллельных MCP tool call'а не должны запускать два
      * независимых doLogin() поверх общего cookie-состояния — GET/POST одного вызова могут
-     * перемешаться с другим и получить не-200, что doLogin() трактует как явный отказ роутера и
-     * кэширует НАВСЕГДА (см. rejection выше). Все конкурентные login_() ждут один и тот же промис;
+     * перемешаться с другим и получить явный 401/403, который кэшируется как отказ.
+     * Все конкурентные login_() ждут один и тот же промис;
      * это заодно снижает число реальных попыток логина к роутеру (см. brute-force lockout выше).
      */
     private inFlightLogin: Promise<void> | undefined;
@@ -30,6 +34,8 @@ export class RciAuth {
     isAuthenticated(): boolean {
         return this.authenticated;
     }
+
+    getGeneration(): number { return this.generation; }
 
     getCookie(): string | undefined {
         return this.cookieHeader();
@@ -57,7 +63,7 @@ export class RciAuth {
         try {
             await this.doLogin();
         } catch (error) {
-            if (error instanceof RouterTransportError) {
+            if (error instanceof AuthenticationRejectedError) {
                 this.rejection = new RouterTransportError(
                     `${error.message} Логин/пароль читаются из окружения один раз при старте — после ` +
                     `исправления .env (или --env в конфиге MCP-сервера) нужно перезапустить сервер, ` +
@@ -76,6 +82,15 @@ export class RciAuth {
         });
 
         this.captureCookie(challengeResponse);
+
+        // An existing authenticated session returns 200 without challenge headers.
+        if (challengeResponse.status === 200) {
+            this.authenticated = true;
+            this.generation++;
+            return;
+        }
+        if (challengeResponse.status === 403) throw new AuthenticationRejectedError("RCI access denied (HTTP 403).");
+        if (challengeResponse.status !== 401) throw new RouterTransportError(`RCI session check failed (HTTP ${challengeResponse.status}).`);
 
         const realm = challengeResponse.headers.get("x-ndm-realm");
         const challenge = challengeResponse.headers.get("x-ndm-challenge");
@@ -97,13 +112,15 @@ export class RciAuth {
 
         this.captureCookie(authResponse);
 
-        if (authResponse.status !== 200) {
-            throw new RouterTransportError(
+        if (authResponse.status === 401 || authResponse.status === 403) {
+            throw new AuthenticationRejectedError(
                 `Авторизация на роутере не удалась (HTTP ${authResponse.status}) — проверьте ROUTER_LOGIN/ROUTER_PASSWORD.`,
             );
         }
+        if (authResponse.status !== 200) throw new RouterTransportError(`RCI login failed temporarily (HTTP ${authResponse.status}).`);
 
         this.authenticated = true;
+        this.generation++;
     }
 
     buildHeaders(extra?: Record<string, string>): Record<string, string> {

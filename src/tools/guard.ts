@@ -35,12 +35,22 @@ async function safeAuditLog(entry: AuditEntry): Promise<void> {
     }
 }
 
+/** Record pre-execution failures without serializing errors or input file contents. */
+export async function auditPreparationFailure(toolName: string, tag: "write" | "destructive", args: unknown): Promise<void> {
+    await safeAuditLog({tool: toolName, tag, params: args, result: "error", detail: "Input preparation failed; no router write sent."});
+}
+
 /**
  * Единая точка, через которую обязаны проходить все write/destructive tools:
  * ALLOW_DESTRUCTIVE gate -> confirm gate -> dryRun preview -> execute -> audit log.
  */
 export async function runGuarded<TArgs extends GuardedArgs>(opts: GuardOptions<TArgs>): Promise<unknown> {
     const {toolName, tag, args} = opts;
+
+    if (config.readOnly) {
+        await safeAuditLog({tool: toolName, tag, params: args, result: "rejected", detail: "READ_ONLY"});
+        throw new Error("READ_ONLY: инструменты изменения отключены.");
+    }
 
     if (tag === "destructive" && !config.allowDestructive) {
         await safeAuditLog({
@@ -55,7 +65,12 @@ export async function runGuarded<TArgs extends GuardedArgs>(opts: GuardOptions<T
         );
     }
 
-    const payload = opts.buildPayload(args);
+    let payload: unknown;
+    try { payload = opts.buildPayload(args); }
+    catch (error) {
+        await auditPreparationFailure(toolName, tag, args);
+        throw error;
+    }
 
     if (args.dryRun) {
         await safeAuditLog({tool: toolName, tag, params: args, result: "dry-run"});
@@ -77,7 +92,9 @@ export async function runGuarded<TArgs extends GuardedArgs>(opts: GuardOptions<T
 
     try {
         const result = await opts.execute(args);
-        await safeAuditLog({tool: toolName, tag, params: args, result: "applied"});
+        const status = (result as {status?: string} | null)?.status;
+        const outcome = status === "partial" || status === "unknown" || status === "error" ? status : "applied";
+        await safeAuditLog({tool: toolName, tag, params: args, result: outcome});
         return result;
     } catch (error) {
         await safeAuditLog({tool: toolName, tag, params: args, result: "error", detail: String(error)});

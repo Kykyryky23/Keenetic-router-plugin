@@ -1,0 +1,17 @@
+import {readFile} from "node:fs/promises";
+import {createHash} from "node:crypto";
+import assert from "node:assert/strict";
+const tag = process.argv[2];
+assert(/^v\d+\.\d+\.\d+$/.test(tag), "Expected a stable release tag, e.g. v1.3.0");
+const base = new URL("../artifacts/registry-release/", import.meta.url);
+const server = JSON.parse(await readFile(new URL("server.json", base), "utf8"));
+assert.equal(server.name, "io.github.Kykyryky23/keenetic-router-plugin");
+assert.equal(server.version, tag.slice(1));
+assert.equal(server.packages.length, 1);
+const pkg = server.packages[0];
+assert.equal(pkg.registryType, "mcpb");
+assert.equal(pkg.identifier, `https://github.com/Kykyryky23/Keenetic-router-plugin/releases/download/${tag}/keenetic-router-plugin.mcpb`);
+const hash = createHash("sha256").update(await readFile(new URL("keenetic-router-plugin.mcpb", base))).digest("hex");
+assert.equal(hash, pkg.fileSha256);
+assert.equal((await readFile(new URL("SHA256SUMS", base), "utf8")).trim(), `${hash}  keenetic-router-plugin.mcpb`);
+console.log(`Release ${tag}: identity, URL and checksum verified.`);

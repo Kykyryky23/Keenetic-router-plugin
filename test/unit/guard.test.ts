@@ -11,8 +11,28 @@ const {runGuarded} = await import("../../src/tools/guard.js");
 const {auditLog} = await import("../../src/logging.js");
 
 describe("runGuarded", () => {
+    it("audits payload preparation failure without echoing the failure text", async () => {
+        const execute = vi.fn();
+        await expect(runGuarded({toolName: "test_tool", tag: "write", args: {confirm: true}, buildPayload: () => { throw new Error("private-test-input"); }, execute})).rejects.toThrow("private-test-input");
+        expect(execute).not.toHaveBeenCalled();
+        expect(auditLog).toHaveBeenLastCalledWith(expect.objectContaining({tool: "test_tool", result: "error"}));
+        expect(JSON.stringify(vi.mocked(auditLog).mock.calls.at(-1)?.[0])).not.toContain("private-test-input");
+    });
     beforeEach(() => {
         config.allowDestructive = false;
+        config.readOnly = false;
+    });
+
+    it("read-only blocks even an already captured write handler", async () => {
+        config.readOnly = true;
+        const execute = vi.fn();
+        await expect(runGuarded({toolName: "add_route", tag: "write", args: {confirm: true}, buildPayload: () => ({}), execute})).rejects.toThrow("READ_ONLY");
+        expect(execute).not.toHaveBeenCalled();
+    });
+
+    it.each(["partial", "unknown", "error"] as const)("records %s without claiming applied", async status => {
+        await runGuarded({toolName: "add_route", tag: "write", args: {confirm: true}, buildPayload: () => ({}), execute: async () => ({status})});
+        expect(auditLog).toHaveBeenLastCalledWith(expect.objectContaining({result: status}));
     });
 
     it("отклоняет write-вызов без confirm, ничего не выполняя", async () => {

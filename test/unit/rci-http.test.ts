@@ -1,6 +1,8 @@
 import {afterEach, describe, expect, it, vi} from "vitest";
 import {RciHttpTransport} from "../../src/transport/rci-http.js";
 import {RouterTransportError} from "../../src/transport/types.js";
+import {SafeRouterTransport} from "../../src/safety/safe-transport.js";
+import {BackupStore} from "../../src/safety/backups.js";
 
 function mockResponse(opts: {
     status: number;
@@ -31,6 +33,68 @@ function stubAuthenticated(fetchMock: ReturnType<typeof vi.fn>) {
 }
 
 describe("RciHttpTransport", () => {
+    it("withholds malformed JSON bodies during the pre-write configuration snapshot", async () => {
+        const fetchMock = vi.fn();
+        stubAuthenticated(fetchMock);
+        fetchMock.mockResolvedValueOnce(new Response("private-test-secret", {status: 200, headers: {"content-type": "application/json"}}));
+        vi.stubGlobal("fetch", fetchMock);
+        const inner = new RciHttpTransport({host: "192.0.2.1", port: 80, login: "admin", password: "pass"});
+        const save = vi.fn();
+        const safe = new SafeRouterTransport(inner, {save} as unknown as BackupStore, false);
+        const error = await safe.exec({ip: {route: [{network: "203.0.113.0", mask: "255.255.255.0", interface: "ISP"}]}}).catch(error => error);
+        expect(error).toBeInstanceOf(RouterTransportError);
+        expect(String(error)).toContain("response body withheld");
+        expect(String(error)).not.toContain("private-test-secret");
+        expect(error.cause).toBeUndefined();
+        expect(save).not.toHaveBeenCalled();
+        expect(fetchMock).toHaveBeenCalledTimes(3); // Auth GET/POST and snapshot only, no mutation.
+    });
+    it("a delayed old 401 does not invalidate a newly refreshed session", async () => {
+        let authGets = 0;
+        let calls = 0;
+        let releaseOld401!: () => void;
+        let oldRequestStarted!: () => void;
+        const started = new Promise<void>(resolve => { oldRequestStarted = resolve; });
+        const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+            if (url.endsWith("/auth")) {
+                if (init?.method === "POST") return mockResponse({status: 200});
+                authGets++;
+                return mockResponse({status: 401, headers: {"x-ndm-realm": "R", "x-ndm-challenge": `C${authGets}`}});
+            }
+            if (url.endsWith("/delayed")) {
+                oldRequestStarted();
+                return new Promise<Response>(resolve => { releaseOld401 = () => resolve(mockResponse({status: 401})); });
+            }
+            if (url.endsWith("/refresh") && calls++ === 0) return mockResponse({status: 401});
+            return mockResponse({status: 200, contentType: "application/json", body: {ok: true}});
+        });
+        // Only the first delayed request waits; its retry must succeed with the fresh session.
+        let delayedCalls = 0;
+        vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+            if (url.endsWith("/delayed") && delayedCalls++ > 0) return Promise.resolve(mockResponse({status: 200, contentType: "application/json", body: {ok: true}}));
+            return fetchMock(url, init);
+        });
+        const transport = new RciHttpTransport({host: "192.0.2.1", port: 80, login: "admin", password: "pass"});
+        await transport.show("initial");
+        const delayed = transport.show("delayed");
+        await started;
+        await transport.show("refresh");
+        releaseOld401();
+        expect(await delayed).toEqual({ok: true});
+        expect(await transport.show("later")).toEqual({ok: true});
+        expect(authGets).toBe(2);
+    });
+    it("rejects nested RCI errors in HTTP 200 without echoing secrets", async () => {
+        const fetchMock = vi.fn();
+        stubAuthenticated(fetchMock);
+        fetchMock.mockResolvedValueOnce(mockResponse({status: 200, contentType: "application/json", body: {ip: {route: [{status: "error", message: "private-test-secret"}]}}}));
+        vi.stubGlobal("fetch", fetchMock);
+        const transport = new RciHttpTransport({host: "192.0.2.1", port: 80, login: "admin", password: "pass"});
+        const result = await transport.exec({ip: {route: []}}).catch(error => String(error));
+        expect(result).toContain("RCI command returned an error");
+        expect(result).not.toContain("private-test-secret");
+        expect(fetchMock).toHaveBeenCalledTimes(3);
+    });
     afterEach(() => {
         vi.unstubAllGlobals();
     });

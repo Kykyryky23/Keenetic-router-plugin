@@ -1,6 +1,7 @@
 import {fileURLToPath} from "node:url";
 import path from "node:path";
 import dotenv from "dotenv";
+import os from "node:os";
 
 /**
  * Сервер регистрируется с scope "user" и может запускаться с любым
@@ -36,6 +37,8 @@ export const config = {
     routerPort: port("ROUTER_PORT", 80),
     routerLogin: required("ROUTER_LOGIN"),
     routerPassword: required("ROUTER_PASSWORD"),
+    readOnly: process.argv.includes("--read-only") || (process.env.READ_ONLY ?? "false").toLowerCase() === "true",
+    backupDir: path.resolve(process.env.BACKUP_DIR ?? path.join(os.homedir(), ".keenetic-router-plugin", "backups")),
     allowDestructive: (process.env.ALLOW_DESTRUCTIVE ?? "false").toLowerCase() === "true",
     auditLogPath: process.env.AUDIT_LOG_PATH ?? path.join(projectRoot, "audit.log"),
 };

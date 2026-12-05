@@ -4,6 +4,7 @@ import {
     buildRemoveRoutePayload,
 } from "./network.js";
 import {buildBindRouteToVpnPayload, buildUnbindRouteFromVpnPayload} from "./vpn.js";
+import {WriteResult} from "../safety/safe-transport.js";
 
 /**
  * Ограниченный интерпретатор .bat-подобных файлов для пакетного применения маршрутов.
@@ -113,25 +114,32 @@ export interface RouteBatchItemResult {
     line: number;
     command: RouteBatchCommand;
     payload: Record<string, unknown>;
-    status: "applied" | "error";
+    status: WriteResult["status"] | "skipped";
+    backupPath?: string;
     detail?: string;
 }
 
 /**
- * Применяет уже распарсенный батч построчно. В отличие от парсинга (fail-closed),
- * здесь ошибка одной команды не останавливает весь батч — репортится partial-report,
- * чтобы одна опечатка в маршруте не заблокировала остальные корректные строки.
+ * One verified write at a time. Stop on the first failure/uncertain result; never retry.
  */
 export async function applyRouteBatch(transport: RouterTransport, commands: RouteBatchCommand[]): Promise<RouteBatchItemResult[]> {
     const results: RouteBatchItemResult[] = [];
 
+    let stopped = false;
     for (const command of commands) {
         const payload = buildRouteBatchPayload(command);
+        if (stopped) {
+            results.push({line: command.line, command, payload, status: "skipped"});
+            continue;
+        }
         try {
-            await transport.exec(payload);
-            results.push({line: command.line, command, payload, status: "applied"});
+            const result = await transport.exec(payload) as WriteResult;
+            const status = ["applied", "partial", "unknown", "error"].includes(result?.status) ? result.status : "unknown";
+            results.push({line: command.line, command, payload, status, ...(result?.backupPath ? {backupPath: result.backupPath} : {}), ...(result?.reason ? {detail: result.reason} : {})});
+            stopped = status !== "applied";
         } catch (error) {
-            results.push({line: command.line, command, payload, status: "error", detail: String(error)});
+            results.push({line: command.line, command, payload, status: "error", detail: "Command failed; inspect router state and backup before retrying."});
+            stopped = true;
         }
     }
 

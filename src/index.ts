@@ -1,4 +1,6 @@
+#!/usr/bin/env node
 import {McpServer} from "@modelcontextprotocol/sdk/server/mcp.js";
+import {readFileSync} from "node:fs";
 import {StdioServerTransport} from "@modelcontextprotocol/sdk/server/stdio.js";
 import {config} from "./config.js";
 import {RciHttpTransport} from "./transport/rci-http.js";
@@ -12,7 +14,8 @@ async function main(): Promise<void> {
         password: config.routerPassword,
     });
 
-    const server = new McpServer({name: "keenetic-router-plugin", version: "0.1.0"});
+    const {version} = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+    const server = new McpServer({name: "keenetic-router-plugin", version});
     registerTools(server, transport);
 
     const stdio = new StdioServerTransport();

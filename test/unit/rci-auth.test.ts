@@ -78,7 +78,9 @@ describe("RciAuth", () => {
     });
 
     it("после явного отказа роутера запоминает это насовсем и больше не обращается в сеть", async () => {
-        const fetchMock = vi.fn().mockResolvedValue(mockResponse({status: 401, headers: {}}));
+        const fetchMock = vi.fn()
+            .mockResolvedValueOnce(mockResponse({status: 401, headers: {"x-ndm-realm": "R", "x-ndm-challenge": "C"}}))
+            .mockResolvedValueOnce(mockResponse({status: 403}));
         vi.stubGlobal("fetch", fetchMock);
 
         const auth = new RciAuth("http://192.0.2.1", "admin", "wrong");
@@ -90,6 +92,24 @@ describe("RciAuth", () => {
         await expect(auth.login_()).rejects.toThrow(RouterTransportError);
         await expect(auth.login_()).rejects.toThrow(/перезапустить сервер/);
         expect(fetchMock.mock.calls.length).toBe(callsAfterFirstFailure);
+    });
+
+    it("accepts an already-live session without sending another password response", async () => {
+        const fetchMock = vi.fn().mockResolvedValue(mockResponse({status: 200}));
+        vi.stubGlobal("fetch", fetchMock);
+        const auth = new RciAuth("http://192.0.2.1", "admin", "pass");
+        await auth.login_();
+        expect(auth.isAuthenticated()).toBe(true);
+        expect(fetchMock).toHaveBeenCalledOnce();
+    });
+
+    it("does not cache a temporary HTTP failure as rejected credentials", async () => {
+        const fetchMock = vi.fn().mockResolvedValueOnce(mockResponse({status: 503})).mockResolvedValueOnce(mockResponse({status: 200}));
+        vi.stubGlobal("fetch", fetchMock);
+        const auth = new RciAuth("http://192.0.2.1", "admin", "pass");
+        await expect(auth.login_()).rejects.toThrow("503");
+        await auth.login_();
+        expect(auth.isAuthenticated()).toBe(true);
     });
 
     it("несколько Set-Cookie от роутера накапливаются в jar'е, а не вытесняют друг друга", async () => {

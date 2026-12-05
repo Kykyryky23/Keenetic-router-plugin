@@ -37,22 +37,35 @@ export class RciHttpTransport implements RouterTransport {
             await this.auth.login_();
         }
 
+        const generation = this.auth.getGeneration();
         let response = await this.send(method, path, body);
 
         if (response.status === 401) {
-            this.auth.invalidate();
-            await this.auth.login_();
+            // A delayed 401 from an older request must not invalidate a refreshed session.
+            if (this.auth.getGeneration() === generation) {
+                this.auth.invalidate();
+                await this.auth.login_();
+            }
             response = await this.send(method, path, body);
         }
 
         if (!response.ok) {
-            const text = await response.text().catch(() => "");
-            throw new RouterTransportError(`RCI ${method} ${path} -> HTTP ${response.status}: ${text}`);
+            throw new RouterTransportError(`RCI ${method} ${path} -> HTTP ${response.status}; response body withheld because it may contain secrets.`);
         }
 
         const contentType = response.headers.get("content-type") ?? "";
         if (contentType.includes("application/json")) {
-            return response.json();
+            let result: unknown;
+            try { result = await response.json(); }
+            catch {
+                // Native JSON SyntaxError messages can quote the secret-bearing response body.
+                throw new RouterTransportError("RCI JSON response could not be decoded; response body withheld because it may contain secrets.");
+            }
+            if (containsRciError(result)) {
+                // Router errors may echo submitted passwords: never return the raw response here.
+                throw new RouterTransportError("RCI command returned an error inside HTTP 200; state may be partially changed.");
+            }
+            return result;
         }
         return response.text();
     }
@@ -64,6 +77,15 @@ export class RciHttpTransport implements RouterTransport {
             body: body !== undefined ? JSON.stringify(body) : undefined,
         });
     }
+}
+
+function containsRciError(value: unknown): boolean {
+    if (Array.isArray(value)) return value.some(containsRciError);
+    if (!value || typeof value !== "object") return false;
+    const record = value as Record<string, unknown>;
+    if (record.status === "error" || record.level === "error" || record.error === true
+        || (record.error !== undefined && record.error !== false && record.error !== null && record.error !== "")) return true;
+    return Object.values(record).some(containsRciError);
 }
 
 function trimSlashes(path: string): string {

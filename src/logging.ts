@@ -5,7 +5,7 @@ export interface AuditEntry {
     tool: string;
     tag: "write" | "destructive";
     params: unknown;
-    result: "applied" | "dry-run" | "rejected" | "error";
+    result: "applied" | "partial" | "unknown" | "dry-run" | "rejected" | "error";
     detail?: string;
 }
 

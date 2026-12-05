@@ -17,3 +17,8 @@ pluginJson.version = version;
 writeFileSync(pluginJsonPath, JSON.stringify(pluginJson, null, 2) + "\n");
 
 console.log(`plugin.json version synced to ${version}`);
+const serverPath = path.join(rootDir, "server.json");
+const server = JSON.parse(readFileSync(serverPath, "utf8"));
+server.version = version;
+for (const pkg of server.packages ?? []) pkg.version = version;
+writeFileSync(serverPath, JSON.stringify(server, null, 2) + "\n");

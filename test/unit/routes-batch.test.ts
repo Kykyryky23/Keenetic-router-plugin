@@ -94,34 +94,35 @@ describe("buildRouteBatchPayload", () => {
 });
 
 describe("applyRouteBatch", () => {
-    it("partial-report: ошибка одной команды не блокирует остальные корректные", async () => {
+    it("stops after the first error and skips remaining commands", async () => {
         const commands = parseRouteBatch(
-            ["ROUTE ADD 10.0.5.0 MASK 255.255.255.0 ISP", "ROUTE ADD 10.0.6.0 MASK 255.255.255.0 ISP"].join("\n"),
+            ["ROUTE ADD 10.0.5.0 MASK 255.255.255.0 ISP", "ROUTE ADD 10.0.6.0 MASK 255.255.255.0 ISP", "ROUTE ADD 10.0.7.0 MASK 255.255.255.0 ISP"].join("\n"),
         );
 
         const transport: RouterTransport = {
             show: vi.fn(),
             exec: vi
                 .fn()
-                .mockResolvedValueOnce({status: "ok"})
+                .mockResolvedValueOnce({status: "applied"})
                 .mockRejectedValueOnce(new Error("роутер отклонил маршрут")),
         };
 
         const results = await applyRouteBatch(transport, commands);
 
-        expect(results).toHaveLength(2);
+        expect(results).toHaveLength(3);
         expect(results[0]).toMatchObject({line: commands[0].line, status: "applied"});
         expect(results[1]).toMatchObject({
             line: commands[1].line,
             status: "error",
-            detail: expect.stringContaining("роутер отклонил маршрут")
+            detail: expect.stringContaining("inspect router state")
         });
+        expect(results[2].status).toBe("skipped");
         expect(transport.exec).toHaveBeenCalledTimes(2);
     });
 
     it("все команды успешны — все помечены applied", async () => {
         const commands = parseRouteBatch("ROUTE DELETE 10.0.5.0 MASK 255.255.255.0");
-        const transport: RouterTransport = {show: vi.fn(), exec: vi.fn().mockResolvedValue({status: "ok"})};
+        const transport: RouterTransport = {show: vi.fn(), exec: vi.fn().mockResolvedValue({status: "applied"})};
 
         const results = await applyRouteBatch(transport, commands);
 

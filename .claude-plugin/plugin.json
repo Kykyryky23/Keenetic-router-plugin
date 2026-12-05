@@ -1,5 +1,5 @@
 {
   "name": "keenetic-router-plugin",
-  "description": "Управление роутером Keenetic через RCI API: диагностика, Wi-Fi, порты, маршруты, VPN policy-routing — с guard-слоем confirm/dryRun/ALLOW_DESTRUCTIVE.",
+  "description": "Keenetic/Netcraze router MCP server and skill: Wi-Fi, port forwarding, VPN and domain routing, backups, verified writes and read-only mode.",
   "version": "1.2.0"
 }

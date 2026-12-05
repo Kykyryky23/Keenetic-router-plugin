@@ -1,0 +1,9 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.Kykyryky23/keenetic-router-plugin",
+  "title": "Keenetic Router Plugin",
+  "description": "Keenetic/Netcraze router control: Wi-Fi, VPN/domain routes, backups and verified writes.",
+  "repository": {"url": "https://github.com/Kykyryky23/Keenetic-router-plugin", "source": "github"},
+  "websiteUrl": "https://github.com/Kykyryky23/Keenetic-router-plugin#readme",
+  "version": "1.2.0"
+}
