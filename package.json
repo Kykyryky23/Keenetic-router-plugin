@@ -1,6 +1,6 @@
 {
   "name": "keenetic-router-plugin",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "Keenetic and Netcraze router MCP server: Wi-Fi, VPN and domain routing, backups, verified writes and read-only mode. No Entware required.",
   "type": "module",
   "private": false,

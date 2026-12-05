@@ -1,5 +1,5 @@
 {
   "name": "keenetic-router-plugin",
   "description": "Keenetic/Netcraze router MCP server and skill: Wi-Fi, port forwarding, VPN and domain routing, backups, verified writes and read-only mode.",
-  "version": "1.2.0"
+  "version": "1.3.0"
 }
