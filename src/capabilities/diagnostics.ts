@@ -1,4 +1,5 @@
 import {RouterTransport} from "../transport/types.js";
+import {configText} from "../safety/config-snapshot.js";
 
 /**
  * Read-only диагностика. Пути ниже — стабильные и широко используемые RCI show-эндпоинты
@@ -31,8 +32,7 @@ export async function getWanStatus(transport: RouterTransport): Promise<unknown>
 
 /** Read-only (не проходит через runGuarded), но содержит секреты в открытом виде — см. описание тула в register.ts. */
 export async function exportConfig(transport: RouterTransport): Promise<string> {
-    const result = (await transport.show("running-config")) as { message: string[] };
-    return result.message.join("\n");
+    return configText(await transport.show("running-config"));
 }
 
 /**

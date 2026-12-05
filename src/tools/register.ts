@@ -1,8 +1,11 @@
-import {readFile, stat} from "node:fs/promises";
+import {readBatchFile} from "./batch-file.js";
 import {z} from "zod";
 import {McpServer} from "@modelcontextprotocol/sdk/server/mcp.js";
 import {RouterTransport} from "../transport/types.js";
-import {runGuarded} from "./guard.js";
+import {runGuarded, auditPreparationFailure} from "./guard.js";
+import {config} from "../config.js";
+import {BackupStore, backupConfig} from "../safety/backups.js";
+import {SafeRouterTransport} from "../safety/safe-transport.js";
 import * as diagnostics from "../capabilities/diagnostics.js";
 import * as wifi from "../capabilities/wifi.js";
 import * as network from "../capabilities/network.js";
@@ -16,17 +19,22 @@ import {
     RouteBatchParseError
 } from "../capabilities/routes-batch.js";
 
-function json(data: unknown) {
-
-    const structuredContent = Array.isArray(data) ? {items: data} : (data as Record<string, unknown>);
+function json(data: unknown, isError = false) {
+    const structuredContent = Array.isArray(data) ? {items: data}
+        : data !== null && typeof data === "object" ? data as Record<string, unknown>
+        : {value: data ?? null};
     return {
-        content: [{type: "text" as const, text: JSON.stringify(data, null, 2)}],
+        content: [{type: "text" as const, text: JSON.stringify(structuredContent, null, 2)}],
         structuredContent,
+        ...(isError ? {isError: true} : {}),
     };
 }
 
-/** Легитимный batch-файл маршрутов — это несколько строк, не гигабайты; защита от случайной ошибки в пути. */
-const MAX_ROUTE_BATCH_FILE_BYTES = 256 * 1024;
+/** Router diagnostic fields called status are not mutation outcomes. */
+function mutationJson(data: unknown) {
+    const status = (data as {status?: string} | null)?.status;
+    return json(data, status === "partial" || status === "unknown" || status === "error");
+}
 
 const confirmField = z.boolean().optional().describe("Обязательно true, чтобы реально применить изменение на роутере.");
 const dryRunField = z
@@ -34,7 +42,10 @@ const dryRunField = z
     .optional()
     .describe("Если true — вернуть RCI payload без отправки на роутер (предпросмотр).");
 
-export function registerTools(server: McpServer, transport: RouterTransport): void {
+export function registerTools(server: McpServer, transport: RouterTransport, options: {readOnly?: boolean; backupStore?: BackupStore} = {}): void {
+    const readOnly = options.readOnly ?? config.readOnly;
+    const backupStore = options.backupStore ?? new BackupStore(config.backupDir);
+    transport = new SafeRouterTransport(transport, backupStore, readOnly);
 
     server.registerTool(
         "get_version",
@@ -171,6 +182,21 @@ export function registerTools(server: McpServer, transport: RouterTransport): vo
         async () => json({configText: await diagnostics.exportConfig(transport)}),
     );
 
+    server.registerTool(
+        "backup_config",
+        {
+            title: "Сохранить резервную копию",
+            description: "Сохраняет конфигурацию с секретами в приватный локальный файл вне проекта. Возвращает путь и инструкции восстановления, без содержимого конфигурации.",
+            inputSchema: z.object({}).strict(),
+            // Router-read-only, but creates a local file: MCP environment effects include the disk.
+            annotations: {readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false},
+        },
+        async () => json(await backupConfig(transport, backupStore)),
+    );
+
+    // Omit mutation tools entirely; the transport also rejects writes as a second barrier.
+    if (readOnly) return;
+
     const wifiPasswordSchema = z
         .object({
             interfaceId: z.string().describe('RCI id интерфейса Wi-Fi, например "WifiMaster0/AccessPoint0" (см. get_interfaces).'),
@@ -186,10 +212,10 @@ export function registerTools(server: McpServer, transport: RouterTransport): vo
             title: "Сменить пароль Wi-Fi",
             description: "Устанавливает новый WPA-PSK пароль на указанной точке доступа.",
             inputSchema: wifiPasswordSchema,
-            annotations: {readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false},
+            annotations: {readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false},
         },
         async (args) =>
-            json(
+            mutationJson(
                 await runGuarded({
                     toolName: "set_wifi_password",
                     tag: "write",
@@ -215,10 +241,10 @@ export function registerTools(server: McpServer, transport: RouterTransport): vo
             title: "Включить/выключить Wi-Fi сеть",
             description: "Поднимает или гасит указанную точку доступа (например гостевую сеть).",
             inputSchema: wifiEnabledSchema,
-            annotations: {readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false},
+            annotations: {readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false},
         },
         async (args) =>
-            json(
+            mutationJson(
                 await runGuarded({
                     toolName: "set_wifi_enabled",
                     tag: "write",
@@ -247,10 +273,10 @@ export function registerTools(server: McpServer, transport: RouterTransport): vo
             title: "Добавить проброс порта",
             description: "Создаёт правило port forwarding с внешнего порта на внутренний IP:порт.",
             inputSchema: addPortForwardSchema,
-            annotations: {readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false},
+            annotations: {readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false},
         },
         async (args) =>
-            json(
+            mutationJson(
                 await runGuarded({
                     toolName: "add_port_forward",
                     tag: "write",
@@ -276,10 +302,10 @@ export function registerTools(server: McpServer, transport: RouterTransport): vo
             title: "Удалить проброс порта",
             description: "Удаляет ранее созданное правило port forwarding.",
             inputSchema: removePortForwardSchema,
-            annotations: {readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false},
+            annotations: {readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false},
         },
         async (args) =>
-            json(
+            mutationJson(
                 await runGuarded({
                     toolName: "remove_port_forward",
                     tag: "write",
@@ -299,7 +325,7 @@ export function registerTools(server: McpServer, transport: RouterTransport): vo
                 .number()
                 .optional()
                 .describe(
-                    "Приоритет маршрута, меньше — приоритетнее (НЕ подтверждено вживую, проверяй на тестовом адресе перед боевым использованием).",
+                    "RCI metric. На проверенном роутере меньшая metric НЕ обеспечила приоритет между одновременно активными auto-маршрутами через VPN. Не обещай приоритет или автоматический failover на основе metric.",
                 ),
             confirm: confirmField,
             dryRun: dryRunField,
@@ -312,10 +338,10 @@ export function registerTools(server: McpServer, transport: RouterTransport): vo
             title: "Добавить маршрут",
             description: "Добавляет статический маршрут.",
             inputSchema: routeSchema,
-            annotations: {readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false},
+            annotations: {readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false},
         },
         async (args) =>
-            json(
+            mutationJson(
                 await runGuarded({
                     toolName: "add_route",
                     tag: "write",
@@ -341,10 +367,10 @@ export function registerTools(server: McpServer, transport: RouterTransport): vo
             title: "Удалить маршрут",
             description: "Удаляет статический маршрут.",
             inputSchema: removeRouteSchema,
-            annotations: {readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false},
+            annotations: {readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false},
         },
         async (args) =>
-            json(
+            mutationJson(
                 await runGuarded({
                     toolName: "remove_route",
                     tag: "write",
@@ -361,10 +387,10 @@ export function registerTools(server: McpServer, transport: RouterTransport): vo
             title: "Привязать маршрут к VPN",
             description: "Направляет трафик указанной сети через уже настроенный на роутере VPN-интерфейс (policy-based routing).",
             inputSchema: routeSchema,
-            annotations: {readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false},
+            annotations: {readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false},
         },
         async (args) =>
-            json(
+            mutationJson(
                 await runGuarded({
                     toolName: "bind_route_to_vpn",
                     tag: "write",
@@ -381,10 +407,10 @@ export function registerTools(server: McpServer, transport: RouterTransport): vo
             title: "Отвязать маршрут от VPN",
             description: "Убирает привязку сети к VPN-интерфейсу.",
             inputSchema: removeRouteSchema,
-            annotations: {readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false},
+            annotations: {readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false},
         },
         async (args) =>
-            json(
+            mutationJson(
                 await runGuarded({
                     toolName: "unbind_route_from_vpn",
                     tag: "write",
@@ -412,12 +438,13 @@ export function registerTools(server: McpServer, transport: RouterTransport): vo
             title: "Добавить доменный маршрут (policy-routing по FQDN)",
             description:
                 "Создаёт object-group fqdn со списком доменов и привязывает его через dns-proxy route к указанному интерфейсу. " +
+                "Сервер отклоняет уже существующее имя по свежему снимку конфигурации внутри очереди записей; обновление существующей группы не поддерживается. " +
                 "Форма подтверждена вживую (перехват XHR веб-интерфейса на Keenetic Hero 4G+).",
             inputSchema: domainRouteSchema,
-            annotations: {readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false},
+            annotations: {readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false},
         },
         async (args) =>
-            json(
+            mutationJson(
                 await runGuarded({
                     toolName: "add_domain_route",
                     tag: "write",
@@ -445,18 +472,16 @@ export function registerTools(server: McpServer, transport: RouterTransport): vo
                 "Файл не исполняется системным интерпретатором — только заранее известные команды. Любая нераспознанная строка отклоняет весь батч " +
                 "(fail-closed) ещё до применения. dryRun возвращает все RCI payload'ы без отправки на роутер.",
             inputSchema: routeBatchSchema,
-            annotations: {readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false},
+            annotations: {readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false},
         },
         async (args) => {
-            const stats = await stat(args.filePath);
-            if (stats.size > MAX_ROUTE_BATCH_FILE_BYTES) {
-                throw new Error(
-                    `Файл слишком большой для batch-маршрутов (${stats.size} байт, максимум ${MAX_ROUTE_BATCH_FILE_BYTES}) — проверьте путь: возможно, указан не тот файл.`,
-                );
+            let commands;
+            try {
+                commands = parseRouteBatch(await readBatchFile(args.filePath));
+            } catch (error) {
+                await auditPreparationFailure("run_route_batch", "write", args);
+                throw error;
             }
-
-            const text = await readFile(args.filePath, "utf8");
-            const commands = parseRouteBatch(text);
 
             const result = await runGuarded({
                 toolName: "run_route_batch",
@@ -467,10 +492,16 @@ export function registerTools(server: McpServer, transport: RouterTransport): vo
                     command: c,
                     payload: buildRouteBatchPayload(c)
                 })),
-                execute: async () => ({results: await applyRouteBatch(transport, commands)}),
+                execute: async () => {
+                    const results = await applyRouteBatch(transport, commands);
+                    const status = results.every(item => item.status === "applied") ? "applied"
+                        : results.some(item => item.status === "applied" || item.status === "partial") ? "partial"
+                        : results.some(item => item.status === "unknown") ? "unknown" : "error";
+                    return {status, results};
+                },
             });
 
-            return json(result);
+            return mutationJson(result);
         },
     );
 
@@ -486,7 +517,7 @@ export function registerTools(server: McpServer, transport: RouterTransport): vo
             annotations: {readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false},
         },
         async (args) =>
-            json(
+            mutationJson(
                 await runGuarded({
                     toolName: "reboot_router",
                     tag: "destructive",

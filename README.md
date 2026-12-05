@@ -1,108 +1,153 @@
-# Keenetic-router-plugin
+# Keenetic Router MCP Server
 
-Плагин (MCP-сервер + skill), который даёт ИИ-агенту управлять роутером **Keenetic/Netcraze** через RCI — тот же API, которым пользуется веб-интерфейс роутера. Работает напрямую по локальной сети, без облака. MCP-сервер универсален и не привязан к конкретному ИИ-инструменту — работает с любым MCP-клиентом (Claude Code, Codex и другие), skill (доменные знания о Keenetic/Netcraze для ИИ) — дополнительно доступен в экосистеме плагинов Claude Code.
+English | [Русский](README.ru.md)
 
-Протестировано на KeeneticOS 5.0.12. На другой модели/прошивке отдельные RCI-пути могут отличаться — перед началом работы прогоните `npm run smoke` (read-only, ничего не меняет на роутере).
+**Keenetic-router-plugin** is a local Model Context Protocol (MCP) server and an agent skill for
+Keenetic and Netcraze routers. Manage Wi-Fi, port forwarding, static IP routes, VPN routes and
+domain-based routing (FQDN) through the router's native RCI API. Runs on your computer:
+**no Entware, USB drive or extra software on the router**.
 
-## Что умеет ИИ через этот плагин, а что нет
+Works with MCP clients including Claude Code, Codex, Claude Desktop and Cursor.
+Not affiliated with Keenetic or Netcraze. Licensed under **PolyForm Noncommercial 1.0.0**;
+review [LICENSE](LICENSE) before using it in a commercial setting.
 
-**Чтение — без подтверждения, в любой момент:**
-версия прошивки, статус WAN, список интерфейсов, подключённые устройства, клиенты Wi-Fi, port forwarding, маршруты, DHCP-резервации, VPN-интерфейсы, полный экспорт конфигурации (`export_config`), проверка наличия обновления KeeneticOS (`check_firmware_update` — требует прав `admin`, см. ниже).
+## Capabilities
 
-**Изменения — только если ИИ явно передал `confirm: true`:**
-смена пароля Wi-Fi, включение/выключение точки доступа, добавление/удаление проброса портов, добавление/удаление маршрутов, привязка/отвязка сети к уже настроенному VPN-туннелю, пакетное применение маршрутов из `.bat`-файла. Без `confirm: true` вызов отклоняется. Можно попросить ИИ сначала выполнить с `dryRun: true` — он покажет, что именно будет отправлено на роутер, ничего не применяя.
+| Task | Tools |
+| --- | --- |
+| Diagnose the network | Firmware, system, WAN, interfaces, devices, Wi-Fi clients |
+| Inspect configuration | Routes, port forwarding, DHCP reservations, VPN interfaces |
+| Back up the router | `backup_config` saves a local file; `export_config` returns the full configuration |
+| Manage Wi-Fi | Set WPA-PSK password; enable/disable an access point |
+| Manage forwarding | Add/remove a port-forwarding rule |
+| Route selected traffic | Add/remove static routes; bind routes to existing VPN interfaces |
+| Route domains through VPN | `add_domain_route`: FQDN group plus DNS route |
+| Import route lists | `run_route_batch`: a restricted route DSL, never a shell script |
 
-**Опасные операции — дополнительно требуют `ALLOW_DESTRUCTIVE=true` в конфиге сервера:**
-перезагрузка роутера. Пока флаг не включён, роутер нельзя перезагрузить через ИИ, даже с `confirm: true`.
+Example requests: “Show devices connected to my router”, “Preview routing these domains through
+an existing VPN”, “Back up the configuration to a file”, “Show the planned route import”.
 
-**Чего плагин не умеет в принципе (не реализовано):**
-создание VPN-туннелей с нуля (WireGuard/OpenVPN/IPsec), сброс к заводским настройкам, **применение** обновления прошивки (только проверка наличия — см. выше).
+This server does not create VPN tunnels, install firmware or reset the router. VPN bindings here
+are destination routes, not per-device connection policies. Domain rules currently support creation,
+not a full edit/delete lifecycle. SSH transport is not implemented.
+Domain-group creation rejects names already present in the fresh snapshot inside the write queue,
+including a second queued create with the same name; it never silently updates that group.
 
-Каждый write/destructive-вызов (применённый, отклонённый или упавший с ошибкой) пишется в `audit.log`.
+## Install from source
 
-## Установка
+Source development/build requires Node.js 24 and LAN access to the router's HTTP RCI interface.
+The built server declares Node.js 20+ support; local release checks currently run on Node.js 24.
 
-Нужен Node.js 20+.
-
-1. Склонируйте проект и установите зависимости:
-   ```bash
-   npm install
-   npm run build
-   ```
-2. Скопируйте `.env.example` в `.env` в той же папке и заполните:
-   ```
-   ROUTER_HOST=192.168.1.1        # LAN-адрес роутера (в свойствах сети — "основной шлюз")
-   ROUTER_PORT=80
-   ROUTER_LOGIN=имя_пользователя
-   ROUTER_PASSWORD=пароль_пользователя
-   ALLOW_DESTRUCTIVE=false        # true — разрешить reboot_router
-   ```
-   Вместо `.env` те же значения можно передать через `--env` при регистрации сервера — см. ниже.
-3. Проверьте подключение (read-only, ничего не меняет на роутере):
-   ```bash
-   npm run smoke
-   ```
-   Если какой-то запрос вернул ошибку — для вашей модели/прошивки RCI-путь отличается, поправьте его в `src/capabilities/*.ts` до начала работы с ИИ.
-
-## Подключение к Claude Code
-
-**Как плагин (рекомендуется — сразу со skill):**
-```bash
-claude --plugin-dir "<путь-к-проекту>"
-```
-Для постоянного подключения (не только на одну сессию) используйте `/plugin install`, когда положите проект в git-репозиторий или локальный marketplace.
-
-**Только сервер, без skill:**
-```bash
-claude mcp add --transport stdio --scope user keenetic -- node "<путь-к-проекту>/dist/index.js"
-```
-Если не создавали `.env`, добавьте креды прямо здесь:
-```bash
-claude mcp add --transport stdio --scope user \
-  --env ROUTER_HOST=192.168.1.1 --env ROUTER_LOGIN=имя_пользователя --env ROUTER_PASSWORD=его_пароль \
-  keenetic -- node "<путь-к-проекту>/dist/index.js"
+```sh
+git clone https://github.com/Kykyryky23/Keenetic-router-plugin.git
+cd Keenetic-router-plugin
+npm ci
+npm run build
 ```
 
-Проверить подключение: `claude mcp list`, `claude mcp get keenetic` или `/mcp` внутри сессии.
+Copy `.env.example` to `.env` and set `ROUTER_HOST`, `ROUTER_PORT`, `ROUTER_LOGIN` and
+`ROUTER_PASSWORD`. Start with `READ_ONLY=true`. Use a dedicated router account where possible;
+some firmware/Wi-Fi operations require the main admin account.
 
-После этого в диалоге можно писать, например: «покажи подключённые к роутеру устройства» или «поменяй пароль гостевого Wi-Fi».
+Register the server using an absolute path:
 
-## Подключение к Codex
-
-В `~/.codex/config.toml`:
-```toml
-[mcp_servers.keenetic]
-command = "node"
-args = ["<путь-к-проекту>/dist/index.js"]
+```json
+{
+  "mcpServers": {
+    "keenetic": {
+      "command": "node",
+      "args": ["/absolute/path/Keenetic-router-plugin/dist/index.js", "--read-only"],
+      "env": {
+        "ROUTER_HOST": "192.168.1.1",
+        "ROUTER_LOGIN": "your-service-account",
+        "ROUTER_PASSWORD": "your-router-password"
+      }
+    }
+  }
+}
 ```
 
-## Безопасность
+On Windows, use an absolute Windows path with escaped backslashes or forward slashes.
+Environment variables take precedence over `.env` next to the installed project.
+For the Claude Code plugin with the bundled skill, build first, then run
+`claude --plugin-dir /absolute/path/Keenetic-router-plugin`.
 
-Guard-модель (`confirm`/`dryRun`/`ALLOW_DESTRUCTIVE`) защищает от случайных и неаккуратных действий ИИ. Она **не защищает** сам пароль от роутера — если `.env` или конфиг попадёт в чужие руки, с этим паролем можно зайти в роутер напрямую, в обход сервера и всех этих ограничений.
+## GitHub Releases and MCP Registry
 
-- **`export_config`** формально read-only, но возвращает секреты в открытом/слабо обфусцированном виде (хэши паролей, WPA-PSK, параметры WireGuard) — та же информация, что за кнопкой "Сохранить" в веб-интерфейсе, но теперь в переписке с ИИ. Инструмент сам просит ИИ предупредить вас перед вызовом.
-- **Заведите отдельного пользователя** для сервиса в веб-интерфейсе роутера (*Система → Пользователи*), а не используйте `admin`, где это возможно. Оговорка: часть операций (в частности, `set_wifi_password`/`set_wifi_enabled`, `check_firmware_update`) на Keenetic доступна только `admin` — если они нужны, используйте `admin`, но со свежим уникальным паролем.
-- **Не открывайте RCI/веб-админку в интернет** — не включайте удалённый доступ, KeenDNS с доступом к управлению или проброс порта на веб-админку для этого аккаунта. По умолчанию Keenetic и так закрыт снаружи.
-- **Ограничьте доступ к `.env`** на уровне ОС (`chmod 600 .env` на macOS/Linux, свойства файла → «Безопасность» на Windows). Файл уже в `.gitignore`.
-- **Используйте длинный уникальный пароль**, не совпадающий с другими вашими паролями.
+**An npm account is not required.** `npm run build:mcpb` creates a self-contained MCPB
+bundle with runtime dependencies, SHA-256 checksum and `artifacts/server.json` pointing
+to the matching GitHub Release. Compatible desktop clients can install the `.mcpb` file;
+other clients can extract it and run `node /absolute/path/dist/index.js --read-only`.
+Only Node.js is needed; users do not need to install dependencies after extraction.
 
-## Разработка
+The release workflow attaches the bundle, checksum and registry metadata to new GitHub
+Releases. The maintainer then registers `artifacts/server.json` with the official MCP Registry
+using GitHub authentication. See [publishing steps](docs/publishing.md).
+Local builds are not proof that a release or registry entry has been published.
 
+## Optional npm distribution
+
+Prepared npm package name: `keenetic-router-plugin`. MCP Registry identity:
+`io.github.Kykyryky23/keenetic-router-plugin`. npm publication is optional and separate
+from the GitHub Releases distribution described above.
+
+After npm publication, the equivalent MCP configuration uses the same environment variables and:
+
+```json
+{"command": "npx", "args": ["-y", "keenetic-router-plugin", "--read-only"]}
 ```
-npm run dev     # запуск сервера напрямую через tsx, без сборки
-npm test        # unit-тесты (без обращения к реальному роутеру)
-npm run smoke   # live read-only проверка на реальном роутере из .env
+
+Windows clients that cannot resolve `npx` may need `npx.cmd`. Pin a published version for repeatability.
+
+## Safety and recovery
+
+- `--read-only` or `READ_ONLY=true` omits all mutation tools. The transport also rejects writes.
+  Configuration export and local backups remain available.
+- Writes require model-supplied `confirm: true`; `dryRun: true` previews the payload without
+  contacting the router. These flags are not independent proof of human consent.
+- Before **every** mutation, a nonempty running configuration must be saved successfully.
+  Default: `~/.keenetic-router-plugin/backups`; override with `BACKUP_DIR` outside the project.
+  Backups contain secrets. POSIX files/directories are created with mode 0600/0700;
+  on Windows, restrict the directory ACL to your account.
+  On POSIX, the file and containing directory ancestry are fsynced before a write is allowed;
+  unsupported/denied directory sync blocks the mutation. On Windows, Node flushes file contents
+  before rename but cannot fsync directory entries: crash/power-loss durability of the name is
+  not guaranteed. Backups protect ordinary operation failures on both platforms, with this limit.
+- Nested RCI errors are checked even on HTTP 200. Configuration is read back after mutation.
+  `applied`: supported configuration checks matched. `partial`: a failed/unconfirmed operation
+  changed configuration. `unknown`: outcome cannot be established. `error`: unconfirmed change,
+  snapshot unchanged. This verifies configuration, not end-to-end traffic.
+- Batches stop on the first non-applied result; remaining commands are `skipped`.
+  Writes are not retried after network or verification errors.
+- MCP annotations account for local effects: `backup_config` creates a file, and router mutations
+  are conservatively marked as potentially destructive. Router read-only mode still allows local
+  backups; the `ALLOW_DESTRUCTIVE` server gate remains specific to reboot.
+- Results include the backup path. To recover, connect over LAN, inspect the backup, and use
+  the router web UI's configuration/system-files upload workflow. Restoring replaces configuration
+  and may interrupt access. No automatic full-router restore is attempted.
+- Running changes are not automatically saved as startup configuration. Review/save in the UI.
+  Reboot additionally requires `ALLOW_DESTRUCTIVE=true`; its completion cannot be confirmed by
+  configuration read-back and is reported as uncertain.
+
+An unfamiliar CLI format or an encoded Wi-Fi PSK may prevent verification. Do not retry an
+`unknown` result automatically. The audit log records outcomes and masks password/PSK arguments.
+`export_config` intentionally returns secrets; prefer `backup_config` for recovery files.
+Router responses supplied to an AI client may be processed by that client's model provider.
+See [SECURITY.md](SECURITY.md).
+
+## Compatibility and checks
+
+Existing RCI payloads were tested during development on a Keenetic Hero 4G+, KeeneticOS 5.0.12.
+The new backup/read-back safety flow is tested with mocked transports; live write verification
+on other firmware is not claimed. Newer login protocols may require additional support.
+Netcraze compatibility is based on the shared API, not separate hardware verification.
+
+```sh
+npm test               # unit tests, no router
+npm run build
+npm run check:package  # package allowlist and metadata consistency
+npm run smoke         # live read-only check, uses your router credentials
 ```
 
-### Версии и релизы
-
-Версия проекта (`package.json`, `.claude-plugin/plugin.json`) бампается автоматически при push в `master` — GitHub Actions запускает `semantic-release`, который определяет уровень версии по сообщениям коммитов (Angular convention):
-
-- `fix: ...` → patch
-- `feat: ...` → minor
-- `feat!: ...` / `BREAKING CHANGE: ...` в теле коммита → major
-- `chore:`, `docs:`, `refactor:`, `test:` и т.п. — релиз не создаётся
-
-Версию руками не бампаем и не редактируем — она полностью выводится из истории коммитов.
-
-Формат коммитов проверяется локально при `git commit` (husky + commitlint) — коммит с сообщением не по конвенции просто не создастся. Хук ставится сам через `npm install` (`prepare`-скрипт).
+The [keenetic-fundamentals skill](skills/keenetic-fundamentals/SKILL.md) documents RCI
+authentication, command discovery and operational precautions.

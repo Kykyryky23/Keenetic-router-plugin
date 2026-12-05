@@ -1,0 +1,27 @@
+// Download a pinned official publisher and require its GitHub-provided SHA-256 digest.
+import {mkdir, writeFile} from "node:fs/promises";
+import {execFileSync} from "node:child_process";
+import {createHash} from "node:crypto";
+import assert from "node:assert/strict";
+import path from "node:path";
+const version = "v1.8.21";
+const platform = {win32: "windows", linux: "linux", darwin: "darwin"}[process.platform];
+const arch = {x64: "amd64", arm64: "arm64"}[process.arch];
+assert(platform && arch, "Unsupported publisher platform");
+const assetName = `mcp-publisher_${platform}_${arch}.tar.gz`;
+const response = await fetch(`https://api.github.com/repos/modelcontextprotocol/registry/releases/tags/${version}`, {signal: AbortSignal.timeout(30000)});
+assert(response.ok, `Publisher metadata: HTTP ${response.status}`);
+const release = await response.json();
+const asset = release.assets.find(item => item.name === assetName);
+assert(asset?.digest?.startsWith("sha256:"), "Official publisher SHA-256 is missing");
+const download = await fetch(asset.browser_download_url, {signal: AbortSignal.timeout(60000)});
+assert(download.ok, `Publisher archive: HTTP ${download.status}`);
+const archive = Buffer.from(await download.arrayBuffer());
+assert.equal(`sha256:${createHash("sha256").update(archive).digest("hex")}`, asset.digest);
+const directory = path.resolve("artifacts/publisher");
+await mkdir(directory, {recursive: true});
+const archivePath = path.join(directory, assetName);
+await writeFile(archivePath, archive);
+const executable = process.platform === "win32" ? "mcp-publisher.exe" : "mcp-publisher";
+execFileSync("tar", ["-xf", archivePath, "-C", directory, executable]);
+console.log(`Official MCP Publisher ${version} verified and extracted.`);

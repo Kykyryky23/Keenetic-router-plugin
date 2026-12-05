@@ -1,9 +1,47 @@
 {
   "name": "keenetic-router-plugin",
   "version": "1.2.0",
-  "description": "Plugin for managing a Keenetic router (RCI API): MCP server + skill for an AI agent (Claude Code / Codex)",
+  "description": "Keenetic and Netcraze router MCP server: Wi-Fi, VPN and domain routing, backups, verified writes and read-only mode. No Entware required.",
   "type": "module",
-  "private": true,
+  "private": false,
+  "mcpName": "io.github.Kykyryky23/keenetic-router-plugin",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Kykyryky23/Keenetic-router-plugin.git"
+  },
+  "homepage": "https://github.com/Kykyryky23/Keenetic-router-plugin#readme",
+  "bugs": {
+    "url": "https://github.com/Kykyryky23/Keenetic-router-plugin/issues"
+  },
+  "keywords": [
+    "mcp",
+    "mcp-server",
+    "model-context-protocol",
+    "keenetic",
+    "netcraze",
+    "router",
+    "rci",
+    "ndms",
+    "wifi",
+    "vpn",
+    "domain-routing",
+    "claude-code",
+    "codex"
+  ],
+  "files": [
+    "dist/**/*.js",
+    "skills",
+    "examples",
+    "server.json",
+    "README.md",
+    "README.ru.md",
+    "SECURITY.md",
+    "docs/publishing.md",
+    "LICENSE"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
   "license": "PolyForm-Noncommercial-1.0.0",
   "engines": {
     "node": ">=20"
@@ -17,14 +55,19 @@
     "smoke": "tsx scripts/smoke.ts",
     "test": "vitest run",
     "test:watch": "vitest",
-    "prepare": "husky"
+    "prepare": "husky",
+    "prepack": "npm run build",
+    "check:package": "node scripts/check-package.mjs",
+    "build:mcpb": "npm run build && node scripts/build-mcpb.mjs",
+    "check:mcpb": "node scripts/check-mcpb.mjs"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.6.1",
+    "@modelcontextprotocol/sdk": "^1.32.0",
     "dotenv": "^16.4.5",
-    "zod": "^3.23.8"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@anthropic-ai/mcpb": "^2.1.2",
     "@commitlint/cli": "^21.2.2",
     "@commitlint/config-conventional": "^21.2.2",
     "@semantic-release/commit-analyzer": "^13.0.1",
@@ -38,6 +81,7 @@
     "semantic-release": "^25.0.9",
     "tsx": "^4.19.2",
     "typescript": "^5.7.2",
-    "vitest": "^4.1.11"
+    "vitest": "^4.1.11",
+    "conventional-changelog-conventionalcommits": "10.4.0"
   }
 }

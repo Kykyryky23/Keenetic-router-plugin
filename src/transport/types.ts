@@ -9,8 +9,10 @@ export interface RouterTransport {
     /**
      * Отправляет "дерево команд" на роутер — POST /rci с JSON-телом, ветки
      * которого зеркалят иерархию CLI-команды (стандартный механизм RCI:
-     * `interface X authentication wpa-psk foo` <=> {"interface":{"X":{"authentication":{"wpa-psk":"foo"}}}}).
-     * Отмена команды выражается обёрткой {"no": {...}}.
+     * `interface X authentication wpa-psk foo` uses {interface:{X:{authentication:{"wpa-psk":{psk:"foo"}}}}}).
+     * Deletion payloads depend on the command family. Route removal is verified live and uses
+     * no:true inside an array element. Port-forward removal uses an analogous, unverified shape.
+     * Do not infer a generic outer {no:{...}} wrapper.
      */
     exec(commandTree: Record<string, unknown>): Promise<unknown>;
 }
