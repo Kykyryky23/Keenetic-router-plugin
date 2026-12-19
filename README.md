@@ -1,6 +1,6 @@
 # Keenetic Router MCP Server
 
-English | [Русский](README.ru.md)
+English | [Русский](README.ru.md) | [GitHub repository](https://github.com/Kykyryky23/Keenetic-router-plugin) | [Releases](https://github.com/Kykyryky23/Keenetic-router-plugin/releases)
 
 **Keenetic-router-plugin** is a local Model Context Protocol (MCP) server and an agent skill for
 Keenetic and Netcraze routers. Manage Wi-Fi, port forwarding, static IP routes, VPN routes and
@@ -21,17 +21,44 @@ review [LICENSE](LICENSE) before using it in a commercial setting.
 | Manage Wi-Fi | Set WPA-PSK password; enable/disable an access point |
 | Manage forwarding | Add/remove a port-forwarding rule |
 | Route selected traffic | Add/remove static routes; bind routes to existing VPN interfaces |
-| Route domains through VPN | `add_domain_route`: FQDN group plus DNS route |
+| Route domains through VPN | Create with `add_domain_route`, inspect with `get_domain_list`, edit with `update_domain_list` |
 | Import route lists | `run_route_batch`: a restricted route DSL, never a shell script |
 
 Example requests: “Show devices connected to my router”, “Preview routing these domains through
 an existing VPN”, “Back up the configuration to a file”, “Show the planned route import”.
 
 This server does not create VPN tunnels, install firmware or reset the router. VPN bindings here
-are destination routes, not per-device connection policies. Domain rules currently support creation,
-not a full edit/delete lifecycle. SSH transport is not implemented.
+are destination routes, not per-device connection policies. You can edit domain list membership.
+Their route bindings can switch interfaces. SSH transport is not implemented.
 Domain-group creation rejects names already present in the fresh snapshot inside the write queue,
 including a second queued create with the same name; it never silently updates that group.
+
+### Edit a domain list
+
+Find the group name with `list_route_bindings`. Call `get_domain_list` with that name.
+Copy its `name` and ordered `expectedDomains` into `update_domain_list` and specify
+`add`, `remove` or both. Preview with `dryRun: true` and obtain consent for both steps.
+The preview uses the supplied list offline. A confirmed edit checks it against running-config.
+Only simple include lists with ASCII domain names (including punycode) or IPv4 addresses
+are supported. Duplicate, stale or empty results and exclusions are rejected.
+
+The change affects every binding of the group. A nonempty list is cleared and refilled
+in separate requests, with a backup and verification at each step. Traffic can bypass
+the route during the gap. A failure may leave the list empty. Inspect the group and the
+original `backupPath` before recovery. Never retry blindly. Writes are mock-tested only.
+
+### Switch existing routes
+
+Use `list_route_bindings` and copy complete rows into `switch_routes.routes`. Choose 1–64 IPv4
+rows or a single DNS binding from one source interface and set `target` to an existing interface
+ID. Only simple main-table rules are supported. Preview with `dryRun: true`, then confirm separately.
+Indexed edits preserve labels and auto without deleting routes or rewriting domain lists.
+Read compatibility was checked on 5.2.2. Writes and recovery have only been mock-tested.
+
+An array edit is not atomic. With explicit permission, `rollbackOnPartial: true` authorizes
+one extra backed-up request to reverse an exactly identified subset. Stale indexes or other
+configuration changes can prevent reversal. Check the rollback result and re-read after partial
+or unknown outcomes. Never retry blindly. Legacy route file imports have no automatic rollback.
 
 ## Install from source
 

@@ -5,8 +5,8 @@ describe("buildAddDomainRoutePayload", () => {
     it("собирает object-group fqdn + dns-proxy route в форме, подтверждённой вживую через перехват XHR веб-интерфейса", () => {
         const payload = buildAddDomainRoutePayload({
             name: "domain-list3",
-            description: "GooglePlay",
-            domains: ["play.google.com", "android.clients.google.com"],
+            description: "Example group",
+            domains: ["app.example.org", "api.example.org"],
             target: "Wireguard1",
         });
 
@@ -14,8 +14,8 @@ describe("buildAddDomainRoutePayload", () => {
             "object-group": {
                 fqdn: {
                     "domain-list3": {
-                        description: "GooglePlay",
-                        include: [{address: "play.google.com"}, {address: "android.clients.google.com"}],
+                        description: "Example group",
+                        include: [{address: "app.example.org"}, {address: "api.example.org"}],
                     },
                 },
             },
